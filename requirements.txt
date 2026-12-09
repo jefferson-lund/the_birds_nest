@@ -1,0 +1,5 @@
+requests
+python-dotenv
+adlfs
+pandas
+pyarrow
