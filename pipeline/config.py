@@ -31,13 +31,31 @@ BRONZE_PATH = "bronze/ebird"
 BRONZE_WATERMARK = "ebird_to_bronze"
 LOOKBACK_DAYS = 30  # Fetch the full rolling window on every Bronze run.
 
-'''
+
 ### SILVER CONFIG ############################################################
 
-SILVER_PATH = "silver/earthquakes"
+SILVER_PATH = "silver/bird_observations"
 SILVER_WATERMARK = "bronze_to_silver"
+SILVER_PARTITION_COLUMNS = ["observation_date", "observation_hr"]
 
+COLUMN_MAP = {
+    "speciesCode": "species_code",
+    "comName": "common_name",
+    "sciName": "scientific_name",
+    "locId": "location_id",
+    "locName": "location_name",
+    "obsDt": "observation_datetime",
+    "howMany": "bird_count",
+    "lat": "latitude",
+    "lng": "longitude",
+    "obsValid": "observation_valid",
+    "obsReviewed": "observation_reviewed",
+    "locationPrivate": "location_private",
+    "subId": "submission_id",
+    "load_ts": "load_ts",
+}
 
+'''
 ### GOLD CONFIG ##############################################################
 
 GOLD_PATH = "gold"
