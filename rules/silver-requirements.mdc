@@ -1,0 +1,527 @@
+---
+description: eBird Silver layer assignment requirements
+alwaysApply: true
+---
+
+# eBird Medallion Pipeline — Silver Layer Development Requirements
+
+## Project Context
+
+We are building a three-layer Medallion data pipeline for a university Data Pipelining course (DATA 5330). The pipeline uses the eBird API, Azure Data Lake Storage Gen2 (ADLS Gen2), Python, Apache Airflow, and Power BI.
+
+The architecture consists of:
+
+- **Bronze:** Retrieves raw bird observation data from the eBird API and stores it in Azure.
+- **Silver:** Reads Bronze data, cleans it, transforms it, deduplicates it, and stores it as partitioned Parquet files.
+- **Gold:** Reads Silver data and creates aggregated, dashboard-ready tables for Power BI.
+- **Meta:** Stores watermark files that track processing progress.
+
+The pipeline is an incremental batch-processing pipeline, not a streaming pipeline. Bronze runs every two hours, and successful completion triggers Silver, which then triggers Gold.
+
+I am responsible for the Silver layer. Each group member is developing their respective layer on a separate Git branch before merging into main.
+
+## Instructions Before Development
+
+Before writing or modifying any code:
+
+1. Examine the existing repository structure and Bronze implementation.
+2. Review the existing `config.py`, `utils.py`, and `requirements.txt` files.
+3. Determine how Bronze stores individual JSON files, names files, partitions data, and assigns ingestion timestamps.
+4. Identify existing utility functions that can be reused rather than duplicated.
+5. Identify any missing information or conflicts between the Bronze implementation and the requirements below.
+6. Do not modify the Bronze implementation without my explicit approval.
+
+Maintain compatibility with the existing codebase. Do not introduce unnecessary frameworks, dependencies, or architectural changes.
+
+## 1. Silver Layer Responsibilities
+
+The Silver layer must:
+
+- Read data exclusively from the Bronze layer.
+- Never make direct requests to the eBird API.
+- Process only new Bronze records that have arrived since the last successful Silver run.
+- Clean and standardize the raw data.
+- Flatten nested JSON if necessary.
+- Enforce consistent data types.
+- Remove duplicate observations.
+- Retain the newest available version of each observation.
+- Generate useful derived columns.
+- Partition data by observation date and observation hour.
+- Store the resulting data in Parquet format.
+- Overwrite only the partitions affected by new or revised records.
+- Update its watermark only after all data writes have succeeded.
+
+The Silver layer should represent one logical, clean, typed, deduplicated table of bird observations.
+
+## 2. Bronze Input Format
+
+Our professor approved storing individual JSON files instead of the originally required JSONL format. Therefore, Silver must support the actual individual JSON file structure used by our Bronze implementation.
+
+An example eBird observation is:
+
+```json
+{
+    "speciesCode": "norsho",
+    "comName": "Northern Shoveler",
+    "sciName": "Spatula clypeata",
+    "locId": "L586105",
+    "locName": "Sue's Pond--Logan River Wetlands and Shorebird Playa",
+    "obsDt": "2026-11-24 10:58",
+    "howMany": 4,
+    "lat": 41.7320355,
+    "lng": -111.8809032,
+    "obsValid": true,
+    "obsReviewed": false,
+    "locationPrivate": false,
+    "subId": "S412896156"
+}
+```
+
+Bronze should also provide an ingestion timestamp named `load_ts`, which Silver uses for incremental processing. Examine the actual Bronze implementation to determine how this timestamp is stored.
+
+Bronze partitions are based on ingestion time:
+
+```text
+bronze/
+    dataset_name/
+        load_date=YYYY-MM-DD/
+            load_hr=HH/
+                observation.json
+```
+
+Use the actual dataset and file naming conventions already established by Bronze.
+
+Do not assume the example JSON represents every possible field or record variation.
+
+## 3. Data Cleaning and Schema Enforcement
+
+Use pandas to convert incoming JSON records into a consistent tabular structure.
+
+Recommended data types:
+
+| Column | Data type |
+|---|---|
+| speciesCode | String |
+| comName | String |
+| sciName | String |
+| locId | String |
+| locName | String |
+| obsDt | Datetime |
+| howMany | Nullable integer |
+| lat | Float |
+| lng | Float |
+| obsValid | Boolean |
+| obsReviewed | Boolean |
+| locationPrivate | Boolean |
+| subId | String |
+| load_ts | UTC datetime |
+
+The following cleaning operations are recommended for our dataset:
+
+- Remove unnecessary leading and trailing whitespace.
+- Handle empty strings and missing values consistently.
+- Convert observation timestamps into datetime objects.
+- Convert ingestion timestamps into consistent UTC datetime objects.
+- Validate numeric fields.
+- Validate latitude and longitude ranges.
+- Handle missing or invalid bird counts.
+- Preserve Boolean fields with their correct data types.
+- Identify records missing essential identifiers or observation timestamps.
+- Respect location privacy flags.
+
+Do not automatically replace missing bird counts with zero. A missing count does not necessarily indicate that zero birds were observed.
+
+Do not automatically remove unreviewed observations. Preserve observation validity and review status so that Gold can filter them when necessary.
+
+Do not assume observation timestamps are UTC unless the source provides that information.
+
+Log any rejected or invalid records and explain the reason for rejecting them.
+
+Column names may be standardized to snake_case if appropriate, but maintain a consistent schema and communicate any changes to the Gold layer.
+
+## 4. Derived Columns
+
+The assignment requires Silver to create derived columns and partition keys.
+
+The following two derived columns are mandatory for our implementation:
+
+- `observation_date`: Date extracted from the observation timestamp.
+- `observation_hr`: Hour extracted from the observation timestamp.
+
+Additional recommended derived columns include:
+
+- `observation_year`
+- `observation_month`
+- `day_of_week`
+- `is_weekend`
+- `observation_id`
+- `count_available`
+
+Only introduce additional derived columns when they provide meaningful analytical value. Avoid unnecessary transformations that make the pipeline more complicated without benefiting Gold.
+
+## 5. Deduplication Requirements
+
+Silver must not contain multiple versions of the same observation.
+
+Investigate using a composite observation identifier consisting of:
+
+```python
+observation_id = subId + "_" + speciesCode
+```
+
+Do not use `subId` alone because an eBird checklist can contain multiple species.
+
+Validate that the proposed composite identifier is appropriate for the actual Bronze dataset before implementing it as the final deduplication key.
+
+When multiple versions of an observation exist:
+
+- Retain the version with the newest source update timestamp if one is available.
+- If the source does not provide an update timestamp, use the latest `load_ts` as the best available indicator of record recency.
+- Ensure duplicates are removed both within incoming batches and between incoming data and existing Silver data.
+- Ensure repeated processing of the same batch does not create duplicate records.
+
+If a revised observation changes its partition keys, account for the possibility that the previous version exists in a different partition. Do not silently retain two versions of the same observation.
+
+## 6. Incremental Processing and Watermarks
+
+Watermark management is a mandatory assignment requirement.
+
+The Silver watermark must represent the latest Bronze ingestion timestamp that has been successfully processed.
+
+Store the watermark as a small JSON file in the `meta` container. Follow the existing repository's naming conventions, using a name such as `bronze_to_silver`.
+
+The Silver execution process must:
+
+1. Read the existing watermark at the beginning of the run.
+2. Identify Bronze partitions that could contain records newer than the watermark.
+3. Read the relevant individual JSON files.
+4. Filter records using their actual `load_ts` values.
+5. Clean and transform the incoming records.
+6. Merge them with existing Silver records in affected partitions.
+7. Deduplicate the combined records.
+8. Successfully write all affected Silver partitions.
+9. Advance the watermark to the latest successfully processed Bronze ingestion timestamp.
+
+Important requirements:
+
+- Never advance the watermark before all data writes have succeeded.
+- If a run fails, the watermark must remain unchanged.
+- If a run is retried, it must be safe to process the same data again.
+- Do not use a fixed two-hour processing window.
+- Do not read the entire Bronze history on every run.
+- Include the partition containing the watermark when it could contain newer records.
+- Handle the first execution when no watermark exists.
+- Handle executions where no new records are available.
+- Ensure the watermark does not skip records that share an ingestion timestamp.
+
+The purpose of the watermark is to allow a missed or failed run to automatically recover during the next successful execution.
+
+## 7. Parquet Storage and Partitioning
+
+The Silver output must be stored in Parquet format using Azure Data Lake Storage Gen2.
+
+The assignment requires Silver to partition by the event's own date and hour, not by ingestion date and hour.
+
+For eBird, use the observation timestamp to generate the partition keys.
+
+Expected structure:
+
+```text
+silver/
+    bird_observations/
+        observation_date=2026-11-24/
+            observation_hr=10/
+                part-0.parquet
+            observation_hr=11/
+                part-0.parquet
+        observation_date=2026-11-25/
+            observation_hr=08/
+                part-0.parquet
+```
+
+The exact dataset directory name should be coordinated with the existing configuration and Gold implementation.
+
+Storage requirements:
+
+- Use Parquet, not CSV or JSON, for Silver output.
+- Use pandas and PyArrow for Parquet operations.
+- Use the existing Azure storage utilities and adlfs where appropriate.
+- Do not create one Parquet file for every observation.
+- Group observations into their appropriate date/hour partitions.
+- Maintain consistent schemas across all partitions.
+- Avoid writing the pandas DataFrame index into Parquet.
+- Avoid conflicts between partition columns stored in folder names and columns stored inside Parquet files.
+
+## 8. Append vs. Overwrite
+
+The assignment explicitly requires different write strategies for Bronze and Silver.
+
+Bronze appends raw data. Silver must overwrite affected partitions.
+
+For every partition affected by incoming data:
+
+1. Check whether the partition already exists.
+2. Read its existing Parquet records if it exists.
+3. Combine existing records with the incoming records.
+4. Deduplicate the combined dataset.
+5. Retain the newest version of each observation.
+6. Overwrite the partition with the resulting clean dataset.
+
+Partitions unaffected by the current run must remain unchanged.
+
+Do not simply append new Parquet files to Silver. This would allow multiple versions of the same observation to exist and could produce inaccurate dashboard aggregations.
+
+The Silver layer must be idempotent, meaning that processing the same input multiple times should produce the same logical output.
+
+## 9. Required Python File Structure
+
+Follow the professor's reference architecture:
+
+```text
+pipeline/
+    config.py
+    utils.py
+    requirements.txt
+    .env.example
+    silver.py
+    silver_utils.py
+```
+
+### config.py
+
+Contains shared and layer-specific configuration, including:
+
+- Azure storage account configuration.
+- Container names.
+- Bronze input paths.
+- Silver output paths.
+- Watermark names and paths.
+- Partition column names.
+- Other necessary configuration constants.
+
+Preserve existing Bronze configuration and add Silver-specific settings without unnecessarily restructuring the file.
+
+### utils.py
+
+Contains reusable, generic helper functions, such as:
+
+- Azure Data Lake connections.
+- Logging.
+- Timestamp handling.
+- Reading and writing watermarks.
+- Reading and writing storage files.
+- Parquet operations.
+- Pipeline execution and error handling.
+
+The professor intends this file to be shared across all layers and largely reused from the reference implementation.
+
+Only modify it when necessary. If a modification is required, explain why and ensure it does not break Bronze.
+
+### silver_utils.py
+
+Contains the actual Silver implementation.
+
+Responsibilities should include:
+
+- Reading new Bronze records.
+- Filtering by watermark.
+- Cleaning and standardizing data.
+- Enforcing data types.
+- Generating derived columns.
+- Deduplicating records.
+- Identifying affected partitions.
+- Reading existing Silver data.
+- Merging incoming and existing records.
+- Writing updated Parquet partitions.
+
+Use clear, focused functions rather than one large function.
+
+### silver.py
+
+Acts as the Silver entry point.
+
+It should contain a simple `main()` function that calls the necessary utility functions in execution order.
+
+The professor describes this file as the recipe and `silver_utils.py` as the ingredients. Keep the entry point concise and avoid placing substantial transformation logic directly inside it.
+
+The expected execution sequence is:
+
+1. Read watermark.
+2. Read new Bronze records.
+3. Clean and transform records.
+4. Generate derived columns and partition keys.
+5. Merge and deduplicate affected partitions.
+6. Write Parquet output.
+7. Update watermark.
+
+Use the existing pipeline execution wrapper if one is available.
+
+### requirements.txt
+
+Preserve existing dependencies and add only necessary packages.
+
+Expected packages include:
+
+```text
+requests
+pandas
+pyarrow
+adlfs
+python-dotenv
+```
+
+Do not introduce Spark, Kafka, or other unnecessary technologies. This assignment is designed to work using relatively lightweight Python scripts.
+
+## 10. Azure Credentials and Security
+
+The pipeline uses a single Azure Storage Account with hierarchical namespace enabled and four containers:
+
+- bronze
+- silver
+- gold
+- meta
+
+Credentials must come from environment variables.
+
+The professor's reference implementation uses:
+
+```text
+STORAGE_ACCOUNT
+STORAGE_KEY
+```
+
+Airflow stores the storage secret in a variable named `STORAGE_SECRET_KEY`, which is exported to the temporary VM using the appropriate environment variable name.
+
+Follow the existing repository's credential conventions.
+
+Requirements:
+
+- Never hardcode credentials.
+- Never commit actual `.env` files.
+- Ensure `.env` is included in `.gitignore`.
+- Maintain a safe `.env.example` template.
+- Do not log storage keys or API credentials.
+
+## 11. Logging and Error Handling
+
+The pipeline must provide useful execution logs.
+
+Log information such as:
+
+- Starting watermark.
+- Number of Bronze files read.
+- Number of incoming records.
+- Number of invalid or rejected records.
+- Number of duplicate records removed.
+- Number of partitions affected.
+- Number of records written.
+- Updated watermark.
+- Successful pipeline completion.
+
+If an error occurs:
+
+- Log the full exception traceback.
+- Exit with a nonzero exit code.
+- Do not advance the watermark.
+- Do not incorrectly report a successful run.
+
+Reuse the professor's existing execution wrapper and logging conventions, including `PIPELINE_OK` if that is how the existing implementation signals success.
+
+Airflow must be able to detect whether Silver succeeded or failed.
+
+## 12. Airflow Integration Requirements
+
+The Airflow DAGs are stored in a separate repository from the pipeline implementation.
+
+Do not place Airflow orchestration logic inside the Silver transformation scripts.
+
+Eventually, the Silver DAG must:
+
+- Have no independent schedule.
+- Run only when triggered by successful completion of Bronze, or when manually triggered for testing.
+- Create an ephemeral Azure VM.
+- Clone the pipeline repository.
+- Install required dependencies.
+- Execute `silver.py`.
+- Delete the temporary VM, even if execution fails.
+- Trigger Gold only after successful Silver execution and successful VM cleanup.
+
+The assignment requires:
+
+- `retries=2`
+- Retry delay of five minutes.
+- `max_active_runs=1`
+- VM deletion with `trigger_rule="all_done"`.
+- Failure email notifications after retries are exhausted.
+- Safe retries that do not duplicate data.
+- Reuse of the shared Airflow VM helper functions.
+
+The scheduled Bronze DAG must also use `catchup=False`.
+
+For now, prioritize developing and testing the Silver Python implementation locally before implementing Airflow orchestration.
+
+## 13. Code Style and Assignment Requirements
+
+The professor explicitly requires every function in the `*_utils.py` files to have a comment explaining:
+
+- What the function does.
+- Why the function is necessary.
+
+Comments must be understandable and specific to our implementation. Flag generated comments for me to review and rewrite in my own words before submission.
+
+Additional expectations:
+
+- Keep the code straightforward and readable.
+- Follow the existing repository's coding conventions.
+- Use descriptive variable and function names.
+- Avoid unnecessary abstraction.
+- Avoid overengineering.
+- Reuse existing helper functions where possible.
+- Explain significant implementation decisions.
+- Preserve compatibility with Bronze and Gold.
+- Do not modify unrelated files.
+
+## 14. Testing Requirements
+
+Before considering Silver complete, verify the following:
+
+- Silver can run locally without Airflow.
+- Silver can read actual Bronze JSON files from Azure.
+- The first run works when no watermark exists.
+- Subsequent runs process only new records.
+- Records have consistent data types.
+- Missing and invalid values are handled appropriately.
+- Duplicate observations are removed.
+- Revised observations replace older versions.
+- Parquet files are readable.
+- Parquet files are partitioned by observation date and hour.
+- Existing records are preserved when new records enter an existing partition.
+- Unaffected partitions remain unchanged.
+- Running the same batch twice does not create duplicates.
+- A failed write does not advance the watermark.
+- A subsequent successful run recovers unprocessed data.
+- A run with no new records exits successfully.
+- Gold can read the resulting Silver dataset.
+
+The complete group pipeline must eventually demonstrate at least three consecutive successful Bronze → Silver → Gold chains.
+
+## 15. Development Workflow
+
+We will develop the Silver layer incrementally rather than generating the entire implementation at once.
+
+When I ask you to implement a task:
+
+1. Review the relevant existing files.
+2. Identify the assignment requirements that apply to the task.
+3. Explain the proposed implementation briefly.
+4. Make only the necessary changes.
+5. Identify any assumptions or unresolved issues.
+6. Explain how the implementation can be tested.
+
+Do not overwrite existing working code unnecessarily. Do not modify Bronze or Gold without approval. Do not commit, push, merge, or switch Git branches without my permission.
+
+Treat the requirements in this document as persistent project constraints throughout development.
+
+If an implementation decision conflicts with these requirements, notify me before proceeding.
+
+For your first task, inspect the existing Bronze implementation and shared files. Summarize what is already available, what Silver needs to implement, and any potential compatibility issues. Do not write code yet.
