@@ -26,7 +26,8 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 ### BRONZE CONFIG ############################################################
 
-EBIRD_API_KEY = os.environ["EBIRD_API_KEY"]
+# Only Bronze needs a real key. Silver/Gold can run without it.
+EBIRD_API_KEY = os.environ.get("EBIRD_API_KEY", "")
 REGION_CODE = "US-UT"  # eBird region code for Utah
 BRONZE_PATH = "bronze/ebird"
 BRONZE_WATERMARK = "ebird_to_bronze"
@@ -65,6 +66,6 @@ GOLD_TABLES = [
     "hotspot_daily",
     "notable_sightings",
 ]
-GOLD_REBUILD_DAYS = 3  # Gold rebuilds this many recent observation days every run.
+GOLD_REBUILD_DAYS = 10  # Gold rebuilds this many recent observation days every run.
 GOLD_DASHBOARD_PATH = "gold/dashboard"
 NOTABLE_MIN_COUNT = 25  # Smallest flock that lands in notable_sightings.

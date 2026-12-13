@@ -177,7 +177,7 @@ with map_col:
         st.dataframe(
             places[["Location", "Observations", "Species", "Birds counted"]],
             hide_index=True,
-            width="stretch",
+            use_container_width=True,
         )
 
 st.subheader("Large flocks")
@@ -195,5 +195,5 @@ else:
     st.dataframe(
         show[["Hour", "Species", "Location", "Birds", "Reviewed"]],
         hide_index=True,
-        width="stretch",
+        use_container_width=True,
     )
