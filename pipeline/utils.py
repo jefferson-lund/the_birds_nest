@@ -9,7 +9,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-# import pandas as pd  # Needed when the Silver/Gold Parquet helpers are enabled.
+import pandas as pd
 from adlfs import AzureBlobFileSystem
 
 import config
@@ -72,33 +72,36 @@ def write_jsonl(fs, path, records):
             f.write(json.dumps(record) + "\n")
 
 
-# Reserved for Silver and Gold; enable these helpers when those layers are added.
-# def read_jsonl(fs, path):
-#     """Read a JSON Lines file into a list of dicts."""
-#     with fs.open(path, "r") as f:
-#         return [json.loads(line) for line in f]
-#
-#
-# def write_parquet(fs, path, df):
-#     with fs.open(path, "wb") as f:
-#         df.to_parquet(f, index=False)
-#
-#
-# def read_parquet(fs, path):
-#     with fs.open(path, "rb") as f:
-#         return pd.read_parquet(f)
-#
-#
-# def read_parquet_folder(fs, pattern):
-#     """Read every parquet file matching a glob pattern into one DataFrame.
-#     Returns an empty DataFrame if nothing matches."""
-#     frames = [read_parquet(fs, p) for p in fs.glob(pattern)]
-#     return pd.concat(frames) if frames else pd.DataFrame()
-#
-#
-# def write_csv(fs, path, df):
-#     with fs.open(path, "w") as f:
-#         df.to_csv(f, index=False)
+def read_jsonl(fs, path):
+    """Read a JSON Lines file into a list of dicts."""
+    with fs.open(path, "r") as f:
+        return [json.loads(line) for line in f]
+
+
+def write_parquet(fs, path, df):
+    """Write a DataFrame as Parquet without the pandas index."""
+    with fs.open(path, "wb") as f:
+        df.to_parquet(f, index=False)
+
+
+def read_parquet(fs, path):
+    """Read one Parquet file into a DataFrame."""
+    with fs.open(path, "rb") as f:
+        return pd.read_parquet(f)
+
+
+def read_parquet_folder(fs, pattern):
+    """Read every parquet file matching a glob pattern into one DataFrame.
+    Returns an empty DataFrame if nothing matches. Read file by file so a
+    partition column stored in the folder name is not merged twice."""
+    frames = [read_parquet(fs, p) for p in fs.glob(pattern)]
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def write_csv(fs, path, df):
+    """Write a DataFrame as CSV without the pandas index."""
+    with fs.open(path, "w") as f:
+        df.to_csv(f, index=False)
 
 
 # ---------- Run wrapper ----------
@@ -111,3 +114,5 @@ def run(main, name):
     except Exception:
         log.exception("%s FAILED", name.upper())
         raise
+    else:
+        log.info("PIPELINE_OK")

@@ -3,3 +3,4 @@ python-dotenv
 adlfs
 pandas
 pyarrow
+streamlit
