@@ -4,3 +4,5 @@ adlfs
 pandas
 pyarrow
 streamlit
+altair
+pydeck
