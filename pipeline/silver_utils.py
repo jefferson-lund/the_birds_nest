@@ -194,7 +194,7 @@ def add_derived_columns(frame):
     frame["observation_year"] = observed.dt.year.astype("Int64")
     frame["observation_month"] = observed.dt.month.astype("Int64")
     frame["day_of_week"] = observed.dt.day_name()
-    frame["is_weekend"] = observed.dt.dayofweek >= 5
+    frame["is_weekend"] = observed.dt.day_of_week >= 5
     frame["observation_id"] = frame["submission_id"] + "_" + frame["species_code"]
     frame["count_available"] = frame["bird_count"].notna()
     return frame
